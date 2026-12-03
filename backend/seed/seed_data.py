@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import argparse
+
 from sqlalchemy import select
 
 from backend.app.core.config import get_settings
 from backend.app.core.database import SessionLocal, init_db
 from backend.app.core.security import hash_password
 from backend.app.models import Problem, Resource, Topic, User, UserProfile
+from backend.seed.catalog_engine import Catalog
 from backend.seed.problem_catalog import PROBLEM_CATALOG
 from backend.seed.resource_catalog import RESOURCE_CATALOG
-from backend.seed.topic_catalog import TOPIC_CATALOG, notes_for_topic
+from backend.seed.topic_catalog import NOTE_SECTIONS, TOPIC_CATALOG, notes_for_topic
 
 
 LANGUAGES = ("python", "cpp", "java", "javascript", "go", "csharp", "kotlin")
@@ -37,7 +40,31 @@ def approach_explanations(title: str, topic: str) -> dict[str, str]:
     return {language: base for language in LANGUAGES}
 
 
-def seed() -> dict[str, int]:
+def validate_catalogs() -> None:
+    """Fail before touching the database if the catalogs are inconsistent."""
+    Catalog.from_dicts(TOPIC_CATALOG, NOTE_SECTIONS)
+    known = {data["slug"] for data in TOPIC_CATALOG}
+    unknown = (set(PROBLEM_CATALOG) | set(RESOURCE_CATALOG)) - known
+    if unknown:
+        raise ValueError(f"unknown topic slugs: {sorted(unknown)}")
+    slugs = [entry[2] for entries in PROBLEM_CATALOG.values() for entry in entries]
+    duplicates = sorted({slug for slug in slugs if slugs.count(slug) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate problem slugs: {duplicates}")
+
+
+def popularity(difficulty: str, company_count: int) -> float:
+    bonus = {"Medium": 0.08, "Hard": 0.12}.get(difficulty, 0)
+    return round(min(0.98, 0.48 + company_count * 0.06 + bonus), 2)
+
+
+def seed(*, dry_run: bool = False, promote_admin: bool = False) -> dict[str, int]:
+    """Upsert the catalogs in one transaction.
+
+    dry_run rolls back all row changes (init_db still runs).
+    promote_admin allows an existing non-admin account to be made admin.
+    """
+    validate_catalogs()
     init_db()
     database = SessionLocal()
     try:
@@ -75,7 +102,7 @@ def seed() -> dict[str, int]:
                 problem.prerequisites = topic.prerequisites
                 problem.starter_templates = starter_templates(title)
                 problem.approach_explanations = approach_explanations(title, topic_slug)
-                problem.popularity_score = round(min(0.98, 0.48 + len(companies) * 0.06 + (0.08 if difficulty == "Medium" else 0.12 if difficulty == "Hard" else 0)), 2)
+                problem.popularity_score = popularity(difficulty, len(companies))
                 problem.is_active = True
                 problem_count += 1
 
@@ -107,13 +134,27 @@ def seed() -> dict[str, int]:
             database.add(admin)
             database.flush()
             database.add(UserProfile(user_id=admin.id, onboarding_complete=True, goal="placements"))
-        else:
+        elif not admin.is_admin:
+            if not promote_admin:
+                raise RuntimeError(
+                    "An account with the admin email exists but is not an admin. "
+                    "Check who owns it, then rerun with --promote-admin."
+                )
             admin.is_admin = True
-        database.commit()
-        return {"topics": len(topics_by_slug), "problems": problem_count, "resources": resource_count}
+        if dry_run:
+            database.flush()
+        counts = {"topics": len(topics_by_slug), "problems": problem_count, "resources": resource_count}
+        database.rollback() if dry_run else database.commit()
+        return counts
+    except Exception:
+        database.rollback()
+        raise
     finally:
         database.close()
 
 
 if __name__ == "__main__":
-    print(seed())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="run without saving rows")
+    parser.add_argument("--promote-admin", action="store_true", help="make an existing account admin")
+    print(seed(**vars(parser.parse_args())))
