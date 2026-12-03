@@ -116,7 +116,7 @@ TOPIC_CATALOG = [
         "name": "Greedy Algorithms",
         "order_index": 15,
         "color": "#6366f1",
-        "prerequisites": ["sorting", "arrays"],
+        "prerequisites": ["arrays"],
         "description": "Local choices backed by exchange arguments, intervals, and scheduling invariants.",
     },
     {
