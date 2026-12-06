@@ -10,11 +10,16 @@
   "scripts": {
     "hello": "tsx ./src/hello.ts",
     "dev": "tsx watch ./src/hello.ts",
+    "start": "node ./dist/hello.js",
+    "build": "pnpm run clean && tsc -p tsconfig.json --outDir dist --noEmit false",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:watch": "tsc -p tsconfig.json --noEmit --watch --preserveWatchOutput",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "test:watch": "tsx --test --watch \"src/**/*.test.ts\"",
+    "test:coverage": "tsx --test --experimental-test-coverage \"src/**/*.test.ts\"",
     "check": "pnpm run typecheck && pnpm run test",
-    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+    "ci": "pnpm run typecheck && pnpm run test:coverage && pnpm run build",
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('tsconfig.tsbuildinfo',{force:true})\""
   },
   "devDependencies": {
     "@types/node": "catalog:",
