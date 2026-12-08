@@ -1,5 +1,8 @@
-export type Difficulty = 'Easy' | 'Medium' | 'Hard';
-export type ProgressStatus = 'todo' | 'in_progress' | 'solved' | 'revisit';
+export const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+export const PROGRESS_STATUSES = ['todo', 'in_progress', 'solved', 'revisit'] as const;
+export type ProgressStatus = (typeof PROGRESS_STATUSES)[number];
 
 export interface User {
   id: string;
@@ -55,6 +58,11 @@ export interface Problem {
   popularity_score: number;
 }
 
+export type ProblemSummary = Pick<
+  Problem,
+  'id' | 'slug' | 'title' | 'difficulty' | 'tags' | 'estimated_minutes'
+>;
+
 export interface Resource {
   id: string;
   topic_id: string;
@@ -72,9 +80,20 @@ export interface Pagination {
   total: number;
 }
 
-export interface ProblemPage {
-  items: Problem[];
+export interface Paginated<T> {
+  items: T[];
   pagination: Pagination;
+}
+
+export type ProblemPage = Paginated<Problem>;
+
+export interface ProblemFilters {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  topic_slug?: string;
+  difficulty?: Difficulty;
+  status?: ProgressStatus;
 }
 
 export interface Progress {
@@ -92,6 +111,10 @@ export interface Progress {
   interval_days: number;
   repetition: number;
 }
+
+export type ProgressUpdate = Partial<
+  Pick<Progress, 'status' | 'notes' | 'bookmarked' | 'hints_used'>
+>;
 
 export interface SheetItem {
   id: string;
@@ -129,8 +152,8 @@ export interface Analytics {
   longest_streak: number;
   solved_over_time: { date: string; solved: number }[];
   mastery_by_topic: { topic: string; mastery: number; solved: number }[];
-  difficulty_distribution: { difficulty: string; count: number }[];
-  recent_activity: { title: string; status: string; updated_at: string }[];
+  difficulty_distribution: { difficulty: Difficulty; count: number }[];
+  recent_activity: { title: string; status: ProgressStatus; updated_at: string }[];
   badges: { name: string; description: string; unlocked: boolean }[];
 }
 
@@ -150,3 +173,9 @@ export interface RevisionItem {
   interval_days: number;
   repetition: number;
 }
+
+export const isDifficulty = (value: unknown): value is Difficulty =>
+  DIFFICULTIES.some((d) => d === value);
+
+export const isProgressStatus = (value: unknown): value is ProgressStatus =>
+  PROGRESS_STATUSES.some((s) => s === value);
