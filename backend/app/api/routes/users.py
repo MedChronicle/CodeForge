@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user, get_database
@@ -10,50 +12,40 @@ from backend.app.schemas.onboarding import OnboardingRequest, ProfileResponse
 from backend.app.schemas.user import UserSettingsUpdate
 from backend.app.services.user_service import complete_onboarding, get_or_create_profile, update_settings
 
+# Short names for the two dependencies every route here uses
+CurrentUser = Annotated[User, Depends(get_current_user)]
+DbSession = Annotated[Session, Depends(get_database)]
 
-router = APIRouter(prefix="/users", tags=["users"])
+
+def no_store(response: Response) -> None:
+    """Personal data: browsers and proxies must not keep a copy."""
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(prefix="/users", tags=["users"], dependencies=[Depends(no_store)])
 
 
 def profile_response(profile: UserProfile) -> ProfileResponse:
-    return ProfileResponse(
-        experience_level=profile.experience_level,
-        self_ratings=profile.self_ratings,
-        preferred_languages=profile.preferred_languages,
-        goal=profile.goal,
-        timeline_days=profile.timeline_days,
-        daily_minutes=profile.daily_minutes,
-        mastery=profile.mastery,
-        xp=profile.xp,
-        level=profile.level,
-        current_streak=profile.current_streak,
-        longest_streak=profile.longest_streak,
-        onboarding_complete=profile.onboarding_complete,
-    )
+    # ProfileResponse reads straight from the database object, so new fields
+    # only need adding in one place (the schema)
+    return ProfileResponse.model_validate(profile)
 
 
-@router.get("/me", response_model=UserResponse)
-def current_user(user: User = Depends(get_current_user)) -> UserResponse:
+@router.get("/me", response_model=UserResponse, summary="Get the logged-in user")
+def current_user(user: CurrentUser) -> UserResponse:
     return UserResponse.model_validate(user)
 
 
-@router.get("/me/profile", response_model=ProfileResponse)
-def get_profile(user: User = Depends(get_current_user), database: Session = Depends(get_database)) -> ProfileResponse:
+@router.get("/me/profile", response_model=ProfileResponse, summary="Get the learning profile")
+def get_profile(user: CurrentUser, database: DbSession) -> ProfileResponse:
     return profile_response(get_or_create_profile(database, user.id))
 
 
-@router.post("/me/onboarding", response_model=ProfileResponse)
-def onboarding(
-    payload: OnboardingRequest,
-    user: User = Depends(get_current_user),
-    database: Session = Depends(get_database),
-) -> ProfileResponse:
+@router.post("/me/onboarding", response_model=ProfileResponse, summary="Save the onboarding answers")
+def onboarding(payload: OnboardingRequest, user: CurrentUser, database: DbSession) -> ProfileResponse:
     return profile_response(complete_onboarding(database, user, payload))
 
 
-@router.patch("/me/settings", response_model=ProfileResponse)
-def settings(
-    payload: UserSettingsUpdate,
-    user: User = Depends(get_current_user),
-    database: Session = Depends(get_database),
-) -> ProfileResponse:
+@router.patch("/me/settings", response_model=ProfileResponse, summary="Update display settings")
+def update_user_settings(payload: UserSettingsUpdate, user: CurrentUser, database: DbSession) -> ProfileResponse:
     return profile_response(update_settings(database, user, payload))
