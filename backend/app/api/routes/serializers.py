@@ -1,3 +1,11 @@
+"""Convert ORM models into API response schemas."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from operator import attrgetter
+from typing import Any
+
 from backend.app.models.problem import Problem
 from backend.app.models.resource import Resource
 from backend.app.models.sheet import LearningSheet
@@ -7,75 +15,112 @@ from backend.app.schemas.resource import ResourceResponse
 from backend.app.schemas.sheet import SheetResponse
 from backend.app.schemas.topic import TopicResponse
 
+__all__ = [
+    "problem_response",
+    "problem_responses",
+    "topic_response",
+    "topic_responses",
+    "resource_response",
+    "resource_responses",
+    "sheet_response",
+]
+
+StatusMap = Mapping[Any, str]  # problem id -> user's status
+
+
+def _attrs(source: object, *names: str) -> dict[str, Any]:
+    """Copy same-named attributes from a model into a dict."""
+    return {name: getattr(source, name) for name in names}
+
 
 def problem_response(problem: Problem, status: str | None = None) -> ProblemResponse:
-    return ProblemResponse(
-        id=problem.id,
-        topic_id=problem.topic_id,
-        topic_slug=problem.topic.slug if problem.topic else None,
-        topic_name=problem.topic.name if problem.topic else None,
-        slug=problem.slug,
-        title=problem.title,
-        difficulty=problem.difficulty,
-        tags=problem.tags,
-        companies=problem.companies,
-        external_url=problem.external_url,
-        estimated_minutes=problem.estimated_minutes,
-        prerequisites=problem.prerequisites,
-        starter_templates=problem.starter_templates,
-        approach_explanations=problem.approach_explanations,
-        popularity_score=problem.popularity_score,
+    topic = problem.topic
+    data = _attrs(
+        problem,
+        "id", "topic_id", "slug", "title", "difficulty", "tags", "companies",
+        "external_url", "estimated_minutes", "prerequisites",
+        "starter_templates", "approach_explanations", "popularity_score",
     )
+    data["topic_slug"] = topic.slug if topic else None
+    data["topic_name"] = topic.name if topic else None
+    # Sent only when supplied, so the schema's own default still applies.
+    if status is not None:
+        data["status"] = status
+    return ProblemResponse(**data)
 
 
-def topic_response(topic: Topic) -> TopicResponse:
+def problem_responses(
+    problems: Iterable[Problem], statuses: StatusMap | None = None
+) -> list[ProblemResponse]:
+    statuses = statuses or {}
+    return [problem_response(p, statuses.get(p.id)) for p in problems]
+
+
+def topic_response(
+    topic: Topic,
+    problem_count: int | None = None,
+    resource_count: int | None = None,
+) -> TopicResponse:
+    """Pass precomputed counts to avoid loading whole relationships."""
+    if problem_count is None:
+        problem_count = len(topic.problems or ())
+    if resource_count is None:
+        resource_count = len(topic.resources or ())
     return TopicResponse(
-        id=topic.id,
-        slug=topic.slug,
-        name=topic.name,
-        description=topic.description,
-        order_index=topic.order_index,
-        prerequisites=topic.prerequisites,
-        notes_markdown=topic.notes_markdown,
-        color=topic.color,
-        problem_count=len(topic.problems) if topic.problems is not None else 0,
-        resource_count=len(topic.resources) if topic.resources is not None else 0,
+        **_attrs(
+            topic,
+            "id", "slug", "name", "description", "order_index",
+            "prerequisites", "notes_markdown", "color",
+        ),
+        problem_count=problem_count,
+        resource_count=resource_count,
     )
+
+
+def topic_responses(topics: Iterable[Topic]) -> list[TopicResponse]:
+    return [topic_response(t) for t in sorted(topics, key=attrgetter("order_index"))]
 
 
 def resource_response(resource: Resource) -> ResourceResponse:
+    topic = resource.topic
     return ResourceResponse(
-        id=resource.id,
-        topic_id=resource.topic_id,
-        topic_name=resource.topic.name if resource.topic else None,
-        title=resource.title,
-        channel=resource.channel,
-        url=resource.url,
-        kind=resource.kind,
-        description=resource.description,
+        **_attrs(
+            resource,
+            "id", "topic_id", "title", "channel", "url", "kind", "description",
+        ),
+        topic_name=topic.name if topic else None,
     )
 
 
-def sheet_response(sheet: LearningSheet) -> SheetResponse:
+def resource_responses(resources: Iterable[Resource]) -> list[ResourceResponse]:
+    return [resource_response(r) for r in resources]
+
+
+def _item_payload(item: Any, statuses: StatusMap) -> dict[str, Any]:
+    problem = item.problem
+    return {
+        **_attrs(item, "id", "position"),
+        "problem": problem_response(problem, statuses.get(problem.id)),
+    }
+
+
+def _day_payload(day: Any, statuses: StatusMap) -> dict[str, Any]:
+    items = sorted(day.items, key=attrgetter("position"))
+    return {
+        **_attrs(day, "id", "day_number", "date", "focus_topic", "estimated_minutes"),
+        "items": [_item_payload(item, statuses) for item in items],
+    }
+
+
+def sheet_response(
+    sheet: LearningSheet, statuses: StatusMap | None = None
+) -> SheetResponse:
+    statuses = statuses or {}
+    days = sorted(sheet.days, key=attrgetter("day_number"))
     return SheetResponse(
-        id=sheet.id,
-        title=sheet.title,
-        goal=sheet.goal,
-        timeline_days=sheet.timeline_days,
-        daily_minutes=sheet.daily_minutes,
-        starts_on=sheet.starts_on,
-        days=[
-            {
-                "id": day.id,
-                "day_number": day.day_number,
-                "date": day.date,
-                "focus_topic": day.focus_topic,
-                "estimated_minutes": day.estimated_minutes,
-                "items": [
-                    {"id": item.id, "position": item.position, "problem": problem_response(item.problem)}
-                    for item in day.items
-                ],
-            }
-            for day in sheet.days
-        ],
+        **_attrs(
+            sheet,
+            "id", "title", "goal", "timeline_days", "daily_minutes", "starts_on",
+        ),
+        days=[_day_payload(day, statuses) for day in days],
     )
