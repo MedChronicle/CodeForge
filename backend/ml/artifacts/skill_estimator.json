@@ -1,12 +1,118 @@
-{
-  "mae_mean": 0.0527,
-  "mae_std": 0.0034,
-  "features": [
-    "self_rating",
-    "solved_ratio",
-    "avg_time_minutes",
-    "attempts",
-    "hints_used",
-    "recent_success"
-  ]
-}
+import json
+import joblib
+import numpy as np
+import pandas as pd
+import shap
+import optuna
+from lightgbm import LGBMRegressor
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.model_selection import KFold, cross_val_score
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+BASE_FEATURES = ["self_rating", "solved_ratio", "avg_time_minutes",
+                 "attempts", "hints_used", "recent_success"]
+TARGET = "target"          # <-- change to your label column
+DATA_PATH = "data.csv"     # <-- change to your dataset
+
+
+class FeatureEngineer(BaseEstimator, TransformerMixin):
+    """Adds derived features on top of the six base ones."""
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        X = X.copy()
+        eps = 1e-6
+        X["hints_per_attempt"] = X["hints_used"] / (X["attempts"] + eps)
+        X["time_per_attempt"] = X["avg_time_minutes"] / (X["attempts"] + eps)
+        X["efficiency"] = X["solved_ratio"] / (X["avg_time_minutes"] + eps)
+        X["rating_gap"] = X["self_rating"] - X["solved_ratio"]
+        X["momentum"] = X["recent_success"] - X["solved_ratio"]
+        X["log_attempts"] = np.log1p(X["attempts"])
+        return X
+
+
+def build_pipeline(params=None):
+    params = params or {}
+    return Pipeline([
+        ("features", FeatureEngineer()),
+        ("model", LGBMRegressor(random_state=42, verbose=-1, **params)),
+    ])
+
+
+def tune(X, y, n_trials=40):
+    cv = KFold(n_splits=5, shuffle=True, random_state=42)
+
+    def objective(trial):
+        params = {
+            "n_estimators": trial.suggest_int("n_estimators", 200, 1000),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+            "num_leaves": trial.suggest_int("num_leaves", 8, 64),
+            "min_child_samples": trial.suggest_int("min_child_samples", 5, 50),
+            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10, log=True),
+        }
+        scores = cross_val_score(build_pipeline(params), X, y, cv=cv,
+                                 scoring="neg_mean_absolute_error")
+        return -scores.mean()
+
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=n_trials)
+    return study.best_params
+
+
+def evaluate(pipe, X, y, n_repeats=3):
+    maes, rmses, r2s = [], [], []
+    for seed in range(n_repeats):
+        cv = KFold(n_splits=5, shuffle=True, random_state=seed)
+        for tr, va in cv.split(X):
+            pipe.fit(X.iloc[tr], y.iloc[tr])
+            pred = np.clip(pipe.predict(X.iloc[va]), 0, 1)
+            maes.append(mean_absolute_error(y.iloc[va], pred))
+            rmses.append(np.sqrt(mean_squared_error(y.iloc[va], pred)))
+            r2s.append(r2_score(y.iloc[va], pred))
+    return {
+        "mae_mean": round(float(np.mean(maes)), 4),
+        "mae_std": round(float(np.std(maes)), 4),
+        "rmse_mean": round(float(np.mean(rmses)), 4),
+        "r2_mean": round(float(np.mean(r2s)), 4),
+        "features": BASE_FEATURES,
+    }
+
+
+def explain(pipe, X):
+    Xf = pipe.named_steps["features"].transform(X)
+    explainer = shap.TreeExplainer(pipe.named_steps["model"])
+    shap_values = explainer.shap_values(Xf)
+    shap.summary_plot(shap_values, Xf, show=False)
+    import matplotlib.pyplot as plt
+    plt.tight_layout()
+    plt.savefig("shap_summary.png", dpi=150)
+    plt.close()
+
+
+def predict(model_path, record: dict):
+    """Validated single-record prediction."""
+    missing = [f for f in BASE_FEATURES if f not in record]
+    if missing:
+        raise ValueError(f"Missing features: {missing}")
+    pipe = joblib.load(model_path)
+    row = pd.DataFrame([{f: float(record[f]) for f in BASE_FEATURES}])
+    return float(np.clip(pipe.predict(row)[0], 0, 1))
+
+
+if __name__ == "__main__":
+    df = pd.read_csv(DATA_PATH).dropna(subset=BASE_FEATURES + [TARGET])
+    X, y = df[BASE_FEATURES], df[TARGET]
+
+    best_params = tune(X, y)
+    pipe = build_pipeline(best_params)
+
+    metrics = evaluate(pipe, X, y)
+    print(json.dumps(metrics, indent=2))
+
+    pipe.fit(X, y)
+    joblib.dump(pipe, "model.joblib")
+    explain(pipe, X)
