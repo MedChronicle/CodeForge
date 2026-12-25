@@ -1,27 +1,59 @@
-import { useEffect, useState } from 'react';
-import { useReducedMotion } from 'framer-motion';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { animate, useInView, useReducedMotion } from 'framer-motion';
 
-export function AnimatedNumber({ value, suffix = '' }: { value: number; suffix?: string }) {
+export interface AnimatedNumberProps {
+  value: number;
+  prefix?: string;
+  suffix?: string;
+  decimals?: number;
+  /** Seconds. */
+  duration?: number;
+  /** For example 'en-IN'. Defaults to the browser's locale. */
+  locale?: string;
+  className?: string;
+}
+
+export function AnimatedNumber({
+  value,
+  prefix = '',
+  suffix = '',
+  decimals = 0,
+  duration = 0.7,
+  locale,
+  className = '',
+}: AnimatedNumberProps) {
   const reduceMotion = useReducedMotion();
-  const [display, setDisplay] = useState(reduceMotion ? value : 0);
+  const ref = useRef<HTMLSpanElement>(null);
+  const visible = useInView(ref, { once: true });
+  const [display, setDisplay] = useState(0);
+  // Remembers where we are, so updates continue from there instead of from 0.
+  const current = useRef(0);
+  const target = Number.isFinite(value) ? value : 0;
+
+  const formatter = useMemo(
+    () => new Intl.NumberFormat(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }),
+    [locale, decimals],
+  );
+  const format = (number: number) => `${prefix}${formatter.format(number)}${suffix}`;
 
   useEffect(() => {
-    if (reduceMotion) {
-      setDisplay(value);
-      return;
-    }
-    const started = performance.now();
-    const duration = 700;
-    let frame = 0;
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - started) / duration);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplay(Math.round(value * eased));
-      if (progress < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [reduceMotion, value]);
+    if (reduceMotion || !visible) return;
+    const controls = animate(current.current, target, {
+      duration,
+      ease: 'easeOut',
+      onUpdate: (latest) => {
+        current.current = latest;
+        setDisplay(latest);
+      },
+    });
+    return () => controls.stop();
+  }, [target, duration, visible, reduceMotion]);
 
-  return <>{display}{suffix}</>;
+  return (
+    <span ref={ref} className={`tabular-nums ${className}`}>
+      {/* Screen readers get the final value, not every frame. */}
+      <span className="sr-only">{format(target)}</span>
+      <span aria-hidden="true">{format(reduceMotion ? target : display)}</span>
+    </span>
+  );
 }
