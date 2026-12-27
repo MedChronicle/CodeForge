@@ -4,27 +4,45 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     working_dir: /workspace
-    command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    # --reload restarts the server when backend code changes (development only)
+    command: >
+      uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+      --reload --reload-dir backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     env_file:
       - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - .:/workspace
+    healthcheck:
+      # Checks that the port accepts connections; needs no extra tools
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    init: true
+    restart: unless-stopped
 
   frontend:
-    image: node:20-bookworm
+    image: node:24-bookworm-slim
     working_dir: /workspace/frontend
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     ports:
-      - "5173:5173"
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
     environment:
-      VITE_API_URL: http://localhost:8000/api
+      VITE_API_URL: http://localhost:${API_PORT:-8000}/api
     volumes:
       - ./frontend:/workspace/frontend
       - frontend_node_modules:/workspace/frontend/node_modules
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
 
 volumes:
   frontend_node_modules:
