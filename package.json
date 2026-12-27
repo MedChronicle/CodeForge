@@ -1,14 +1,24 @@
 {
   "name": "workspace",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=20.19",
+    "pnpm": ">=10.26"
+  },
   "scripts": {
     "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
+    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
     "typecheck:libs": "tsc --build",
-    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
+    "typecheck:watch": "tsc --build --watch",
+    "test": "pnpm -r --if-present run test",
+    "format": "prettier --write . --ignore-unknown",
+    "format:check": "prettier --check . --ignore-unknown",
+    "check": "pnpm run format:check && pnpm run typecheck && pnpm run test",
+    "clean": "tsc --build --clean && pnpm -r --if-present run clean"
   },
-  "private": true,
   "dependencies": {
     "@replit/connectors-sdk": "^0.4.3"
   },
